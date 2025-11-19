@@ -1,0 +1,49 @@
+LinkedIn saved-posts proxy
+==========================
+
+This small local server logs into LinkedIn via Puppeteer, fetches your saved posts using the LinkedIn API, and writes them to an Excel file (`linkedIn_saved_posts.xlsx`).
+
+Dependencies
+------------
+- **Node.js**: recommended >= 18 (includes global `fetch`). If using an older Node.js, install `node-fetch`.
+- **npm packages used**:
+	- `express` — web server and form handling
+	- `xlsx` — read/write Excel files
+	- `puppeteer` — headless browser to perform login and obtain cookies
+	- `node-fetch` — optional fallback if your Node version doesn't include `fetch` (the code dynamically imports it)
+
+Install
+-------
+Open command prompt and run:
+
+```command prompt
+cd d:\project\linkedIn
+npm install express xlsx puppeteer
+# optional: only if using Node < 18 or you want an explicit fetch polyfill
+npm install node-fetch
+```
+
+Notes
+-----
+- Puppeteer downloads a Chromium build by default; this happens during `npm install puppeteer` and may take a while and a few hundred MB of disk.
+- The server exposes a simple form at `http://localhost:3001/` to collect LinkedIn credentials in your browser. Credentials are used only locally to create a session and are stored in server memory (not persisted to disk) by the current implementation.
+- If you prefer to use an existing Chrome installation, set the environment variable `PUPPETEER_EXECUTABLE_PATH` before running the server, or modify the Puppeteer launch options.
+
+Run
+---
+Start the server:
+
+```command prompt
+node server.js
+```
+
+Open `http://localhost:3001` in your browser, submit your LinkedIn credentials, then check the server logs. After successful login the server writes `linkedIn_saved_posts.xlsx` to the project folder.
+
+Customization
+-------------
+- The code currently waits 15 seconds after login detection to allow LinkedIn to finalize session/cookie state. Change the `15000` ms value in `getLinkedInSession` if you need a different delay, or make it configurable via an environment variable.
+
+Security reminder
+-----------------
+This project handles real LinkedIn credentials. Only run it on a trusted, local machine and remove any sensitive cookies or tokens before sharing the repository.
+
