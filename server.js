@@ -105,11 +105,11 @@ async function getLinkedInSession({ email, password }) {
     }
 
     // stabilization delay after login: 15 seconds
-    await new Promise((r) => setTimeout(r, 15000));
+    await new Promise((r) => setTimeout(r, 3000));
 
     const cookies = await page.cookies();
     await browser.close();
-    console.log("cookies", cookies);
+    // console.log("cookies", cookies);
 
     // Build Cookie header string and extract JSESSIONID for csrf-token
     const cookieStr = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
@@ -120,23 +120,26 @@ async function getLinkedInSession({ email, password }) {
             ? cleanJsession
             : `ajax:${cleanJsession}`
         : "";
-    console.log(
-        "cookieStr, jsession, csrfToken => ",
-        cookieStr,
-        jsession,
-        csrfToken
-    );
+    // console.log(
+    //     "cookieStr, jsession, csrfToken => ",
+    //     cookieStr,
+    //     jsession,
+    //     csrfToken
+    // );
     return { cookieStr, csrfToken };
 }
 
-const getLinkedInSavedPosts = async () => {
+const getLinkedInSavedPosts = async (start, paginationToken) => {
     try {
         if (!linkedInSession || !linkedInSession.cookieStr) {
             throw new Error("No LinkedIn session available. Please login first.");
         }
         const { cookieStr, csrfToken } = linkedInSession;
+        const query = `https://www.linkedin.com/voyager/api/graphql?variables=(start:${start}` + (start ? `,paginationToken:${paginationToken}` : ``) + `,query:(flagshipSearchIntent:SEARCH_MY_ITEMS_SAVED_POSTS))&queryId=voyagerSearchDashClusters.ef3d0937fb65bd7812e32e5a85028e79`
+        // console.log("query => ", query, start, paginationToken);
+        
         const response = await fetch(
-            "https://www.linkedin.com/voyager/api/graphql?variables=(start:0,query:(flagshipSearchIntent:SEARCH_MY_ITEMS_SAVED_POSTS))&queryId=voyagerSearchDashClusters.ef3d0937fb65bd7812e32e5a85028e79",
+            query,
             {
                 headers: {
                     'Accept': 'application/vnd.linkedin.normalized+json+2.1',
@@ -161,7 +164,9 @@ const getLinkedInSavedPosts = async () => {
             }
         );
         const data = await response.json();
-        return data;
+        // console.log("data response -> ", data, data?.data?.data?.searchDashClustersByAll?.metadata);
+        
+        return [data, data?.data?.data?.searchDashClustersByAll?.metadata?.paginationToken, start+10];
     } catch (err) {
         console.error("error fetching saved posts:", err);
         throw err;
@@ -170,49 +175,64 @@ const getLinkedInSavedPosts = async () => {
 
 const getLinkedInPostContent = async () => {
     try {
-        const data = await getLinkedInSavedPosts();
-        console.log("data", data);
-
+        let data, start = 0, paginationToken = null, response;
         const rows = [];
         let sn = 1;
-        for (const post of data.included || []) {
-            // console.log("post => ", post);
 
-            // skip irrelevant entries
-            if (!post.template) continue;
-            let text = "";
-            if (post.summary) {
-                // summary may be an object with text property or direct string
-                text =
-                    typeof post.summary === "string"
-                        ? post.summary
-                        : post.summary.text || post.summary["text"] || "";
-            } else if (post.content && post.content.text) {
-                text = post.content.text;
+        while (true) {
+            console.log("sn ==> ", sn);
+            let tempRows = []
+            response = await getLinkedInSavedPosts(start, paginationToken);
+            [data, paginationToken, start] = response;
+            // console.log("data -> ", data, paginationToken, start);
+            
+            for (const post of data.included || []) {
+                // console.log("post => ", post);
+
+                // skip irrelevant entries
+                if (!post.template) continue;
+                let text = "";
+                if (post.summary) {
+                    // summary may be an object with text property or direct string
+                    text =
+                        typeof post.summary === "string"
+                            ? post.summary
+                            : post.summary.text || post.summary["text"] || "";
+                } else if (post.content && post.content.text) {
+                    text = post.content.text;
+                }
+
+                // try to read navigationUrl (could be string or object with url)
+                let url = "";
+                if (post.navigationUrl) {
+                    url =
+                        typeof post.navigationUrl === "string"
+                            ? post.navigationUrl
+                            : post.navigationUrl.url || "";
+                } else if (post.navigationUrlFragment && post.navigationUrlFragment.url) {
+                    url = post.navigationUrlFragment.url;
+                }
+
+                // fallback: try build from entityUrn (activity id)
+                if (!url && post.entityUrn) {
+                    const idMatch = String(post.entityUrn).match(/\d/);
+                    if (idMatch && idMatch[0])
+                        url = `https://www.linkedin.com/feed/update/urn:li:activity:${idMatch[0]}/`;
+                }
+
+                // only add rows that have at least one of the fields
+                if (text || url)
+                    tempRows.push({ "S No": sn++, Content: text, URL: url.split("?")[0] });
             }
-
-            // try to read navigationUrl (could be string or object with url)
-            let url = "";
-            if (post.navigationUrl) {
-                url =
-                    typeof post.navigationUrl === "string"
-                        ? post.navigationUrl
-                        : post.navigationUrl.url || "";
-            } else if (post.navigationUrlFragment && post.navigationUrlFragment.url) {
-                url = post.navigationUrlFragment.url;
+            if (tempRows.length === 0) {
+                // no new rows found, exit loop
+                break;
             }
-
-            // fallback: try build from entityUrn (activity id)
-            if (!url && post.entityUrn) {
-                const idMatch = String(post.entityUrn).match(/\d/);
-                if (idMatch && idMatch[0])
-                    url = `https://www.linkedin.com/feed/update/urn:li:activity:${idMatch[0]}/`;
-            }
-
-            // only add rows that have at least one of the fields
-            if (text || url)
-                rows.push({ "S No": sn++, Content: text, URL: url.split("?")[0] });
+            rows.push(...tempRows);
         }
+        console.log("final sn ==> ", sn, start, paginationToken);
+
+
         // console.log("rows => ", rows, JSON.stringify(data));
 
         // write to excel if we found rows
